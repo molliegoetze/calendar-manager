@@ -1,0 +1,7 @@
+# Dependencies
+node_modules/
+
+backend/.env
+backend/dist/
+frontend/dist/
+.DS_Store
