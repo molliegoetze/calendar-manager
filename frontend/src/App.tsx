@@ -99,8 +99,11 @@ export default function App() {
     setMessages([]);
   }
 
-  // Called by ChatInterface when the agent creates a calendar event
   function handleEventCreated() {
+    fetchEvents(weekStart);
+  }
+
+  function handleEventDeleted() {
     fetchEvents(weekStart);
   }
 
@@ -133,6 +136,7 @@ export default function App() {
             events={events}
             weekStart={weekStart}
             onWeekChange={setWeekStart}
+            onEventDelete={handleEventDeleted}
           />
         </div>
         <div className="chat-panel">

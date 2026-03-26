@@ -1,6 +1,6 @@
 # Calendar Assistant
 
-An AI-powered calendar tool that connects to your Google Calendar, surfaces proactive weekly insights on login, and lets you manage your schedule through natural language — including creating and blocking events directly from chat.
+An AI-powered calendar tool that connects to your Google Calendar and Gmail, surfaces proactive weekly insights on login, and lets you manage your schedule through natural language — including creating, deleting, and emailing directly from chat.
 
 ---
 
@@ -8,8 +8,9 @@ An AI-powered calendar tool that connects to your Google Calendar, surfaces proa
 
 - **Proactive weekly brief** — on sign-in, the agent analyzes your calendar and surfaces 3 specific insights before you type anything
 - **Natural language scheduling** — create events, block focus time, and set up recurring meetings by describing them in plain English
+- **Event deletion** — delete events via chat ("cancel my 3pm Friday") or by clicking any event on the calendar
+- **Send emails** — the agent checks your free slots, drafts a scheduling email, and sends it via Gmail in one flow
 - **Meeting pattern analysis** — understand where your time goes, which days are most fragmented, and how to reclaim focus hours
-- **Scheduling email drafts** — the agent checks your free slots first, then writes emails with concrete proposed times
 
 ---
 
@@ -21,6 +22,7 @@ An AI-powered calendar tool that connects to your Google Calendar, surfaces proa
 | Backend | Node.js + Express + TypeScript |
 | Auth | Google OAuth 2.0 (`express-session`) |
 | Calendar | Google Calendar API (`googleapis`) |
+| Email | Gmail API (`googleapis`) |
 | AI | Claude Opus 4.6 (`@anthropic-ai/sdk`) |
 | Streaming | Server-Sent Events (SSE) over HTTP |
 
@@ -29,7 +31,7 @@ An AI-powered calendar tool that connects to your Google Calendar, surfaces proa
 ## Prerequisites
 
 - Node.js 18+
-- A [Google Cloud project](https://console.cloud.google.com) with the Calendar API enabled
+- A [Google Cloud project](https://console.cloud.google.com) with the Calendar API and Gmail API enabled
 - An [Anthropic API key](https://console.anthropic.com)
 
 ---
@@ -52,7 +54,9 @@ cd tenex_project
    http://localhost:3001/api/auth/callback
    ```
 4. Copy the **Client ID** and **Client Secret**
-5. Go to **APIs & Services** → **Enabled APIs** and enable **Google Calendar API**
+5. Go to **APIs & Services** → **Enabled APIs** and enable both:
+   - **Google Calendar API**
+   - **Gmail API**
 
 ### 3. Configure the backend environment
 
@@ -102,9 +106,9 @@ npm run dev
 ```
 App opens at `http://localhost:5173`
 
-Sign in with your Google account. The app requests read access to your calendar and permission to create events.
+Sign in with your Google account. The app requests calendar read/write access and Gmail send access.
 
-> **Note:** If you previously signed in before event creation was added, sign out and sign back in to grant the updated permissions.
+> **Note:** If you previously signed in, sign out and back in once to grant the updated permissions (calendar events + Gmail send).
 
 ---
 
@@ -120,7 +124,7 @@ tenex_project/
 │   │   │   └── calendarUtils.ts  # fetchEvents, computeStats, findFreeSlots
 │   │   ├── routes/
 │   │   │   ├── auth.ts           # Google OAuth flow (login, callback, status, logout)
-│   │   │   ├── calendar.ts       # GET /api/calendar/events
+│   │   │   ├── calendar.ts       # GET + DELETE /api/calendar/events
 │   │   │   ├── chat.ts           # POST /api/chat/message — SSE streaming agent loop
 │   │   │   └── brief.ts          # GET /api/brief — proactive weekly analysis
 │   │   └── types/
@@ -136,7 +140,7 @@ tenex_project/
     │   ├── types.ts              # Shared TypeScript types
     │   └── components/
     │       ├── LoginPage.tsx     # Google sign-in screen
-    │       ├── CalendarView.tsx  # Week grid with timed + all-day events
+    │       ├── CalendarView.tsx  # Week grid with click-to-delete event popup
     │       └── ChatInterface.tsx # SSE streaming chat with tool status indicators
     ├── package.json
     ├── tsconfig.json
@@ -155,6 +159,8 @@ The chat backend runs a tool-use loop with Claude Opus 4.6. Each user message tr
 | `analyze_meeting_patterns` | Computes stats: total hours, busiest day/time, most frequent meetings |
 | `find_free_slots` | Returns available gaps during work hours for a given duration |
 | `create_calendar_event` | Creates a new event (supports recurrence via RRULE) |
+| `delete_calendar_event` | Deletes an event by ID |
+| `send_email` | Sends an email via Gmail (to, subject, body, optional CC) |
 
 Responses stream back to the frontend via SSE. The frontend reads the stream with `fetch` + `ReadableStream` — no WebSocket dependency.
 
@@ -171,7 +177,10 @@ Block every Monday and Wednesday 8–10am as focus time
 How much time am I spending in meetings this week?
 ```
 ```
-I need to schedule 30-minute 1:1s with three people. Draft an email I can send each of them.
+Cancel my 3pm meeting on Friday
+```
+```
+Email sarah@example.com to schedule a 30-minute catch-up — check my free slots first
 ```
 ```
 Which days are my most fragmented? How would you recommend I fix that?
@@ -186,11 +195,13 @@ Add a team standup Mon/Wed/Fri at 9:30am
 
 **SSE over WebSockets** — streaming responses from a stateless POST endpoint is simpler to deploy and debug than a persistent WebSocket connection. The trade-off is that SSE is unidirectional, but that's all we need.
 
-**Server-side tool execution** — Google Calendar API calls happen on the backend. The AI model receives structured results, never raw credentials or tokens.
+**Server-side tool execution** — all Google API calls happen on the backend. The AI model receives structured results, never raw credentials or tokens.
 
 **Token refresh** — the `googleClient.ts` library listens for the googleapis `tokens` event and automatically persists refreshed tokens back to the session. Access tokens expire after 1 hour; this handles it transparently.
 
 **Proactive brief** — the brief blocks login by ~2 seconds. This is intentional: the pause signals that real computation is happening and gives the insight more weight than an instant response would.
+
+**Click-to-delete** — events are clickable on the calendar, opening a popup with details and a delete button. Combined with chat-based deletion, both power users and casual users have a natural path.
 
 ---
 

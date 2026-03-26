@@ -13,6 +13,8 @@ const TOOL_LABELS: Record<string, string> = {
   analyze_meeting_patterns: 'Analyzing patterns',
   find_free_slots:          'Finding free slots',
   create_calendar_event:    'Creating event',
+  delete_calendar_event:    'Deleting event',
+  send_email:               'Sending email',
 };
 
 const SUGGESTIONS = [
@@ -117,6 +119,7 @@ export default function ChatInterface({ messages, setMessages, briefLoading, onE
               }
 
               case 'event_created':
+              case 'event_deleted':
                 didCreateEvent = true;
                 break;
 

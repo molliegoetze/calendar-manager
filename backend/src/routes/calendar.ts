@@ -53,4 +53,22 @@ router.get('/events', async (req: Request, res: Response) => {
   }
 });
 
+router.delete('/events/:id', async (req: Request, res: Response) => {
+  if (!req.session.tokens) {
+    return res.status(401).json({ error: 'Not authenticated' });
+  }
+
+  try {
+    const auth = await getRefreshedClient(req.session.tokens, (updated) => {
+      req.session.tokens = updated;
+    });
+    const calendar = google.calendar({ version: 'v3', auth });
+    await calendar.events.delete({ calendarId: 'primary', eventId: req.params.id });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Delete event error:', err);
+    res.status(500).json({ error: 'Failed to delete event' });
+  }
+});
+
 export default router;

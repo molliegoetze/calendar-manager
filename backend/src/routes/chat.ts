@@ -5,7 +5,7 @@ import { getRefreshedClient, SessionTokens } from '../lib/googleClient';
 import { fetchEvents, computeStats, findFreeSlots } from '../lib/calendarUtils';
 
 const router = Router();
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const anthropic = new Anthropic();
 
 const MAX_AGENT_ITERATIONS = 8;
 
@@ -131,6 +131,50 @@ const TOOLS: Anthropic.Tool[] = [
       required: ['title', 'start_datetime', 'end_datetime'],
     },
   },
+  {
+    name: 'send_email',
+    description: `Send an email from the user's Gmail account. Use this when the user asks to send, email, or reach out to someone. Always show the drafted email to the user before sending unless they explicitly say to send immediately. After sending, confirm who it was sent to and the subject.`,
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        to: {
+          type: 'string',
+          description: 'Recipient email address',
+        },
+        subject: {
+          type: 'string',
+          description: 'Email subject line',
+        },
+        body: {
+          type: 'string',
+          description: 'Email body as plain text',
+        },
+        cc: {
+          type: 'string',
+          description: 'Optional CC email address',
+        },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+  {
+    name: 'delete_calendar_event',
+    description: `Delete an event from the user's Google Calendar. First use get_calendar_events to find the event ID. Confirm the deletion with the event title and time after completing.`,
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        event_id: {
+          type: 'string',
+          description: 'The event ID to delete (from get_calendar_events)',
+        },
+        title: {
+          type: 'string',
+          description: 'Event title, used for the confirmation message',
+        },
+      },
+      required: ['event_id'],
+    },
+  },
 ];
 
 // ─── Tool runner ──────────────────────────────────────────────────────────────
@@ -189,6 +233,31 @@ async function runTool(
       return JSON.stringify({ success: true, event: result }, null, 2);
     }
 
+    case 'send_email': {
+      const auth = await getRefreshedClient(tokens, onRefresh);
+      const gmail = google.gmail({ version: 'v1', auth });
+
+      const lines = [
+        `To: ${input.to as string}`,
+        ...(input.cc ? [`Cc: ${input.cc as string}`] : []),
+        `Subject: ${input.subject as string}`,
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        input.body as string,
+      ];
+      const raw = Buffer.from(lines.join('\r\n')).toString('base64url');
+
+      await gmail.users.messages.send({ userId: 'me', requestBody: { raw } });
+      return JSON.stringify({ success: true, to: input.to, subject: input.subject }, null, 2);
+    }
+
+    case 'delete_calendar_event': {
+      const auth = await getRefreshedClient(tokens, onRefresh);
+      const calendar = google.calendar({ version: 'v3', auth });
+      await calendar.events.delete({ calendarId: 'primary', eventId: input.event_id as string });
+      return JSON.stringify({ success: true, deleted: input.title ?? input.event_id }, null, 2);
+    }
+
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -205,13 +274,15 @@ You can:
 - Identify meeting patterns and time inefficiencies
 - Find free time slots for scheduling
 - Draft professional scheduling emails with specific proposed times
-- Create, block, and schedule events directly on the calendar
+- Create, block, schedule, and delete events directly on the calendar
 - Set up recurring events (daily standups, weekly blocks, etc.)
+- Send emails via Gmail (scheduling requests, follow-ups, etc.)
 
 Always use tools to fetch real calendar data before making recommendations.
 When drafting scheduling emails, call find_free_slots first to suggest concrete times.
 When the user asks to create or block time, use create_calendar_event immediately — don't ask for confirmation first unless critical details are missing.
-After creating an event, confirm what was created with the title, day, and time.`;
+After creating an event, confirm what was created with the title, day, and time.
+For emails: draft the email text in your response first, then use send_email to send it. After sending, confirm who it went to and the subject.`;
 
 router.post('/message', async (req: Request, res: Response) => {
   if (!req.session.tokens) {
@@ -298,16 +369,18 @@ router.post('/message', async (req: Request, res: Response) => {
               const msg = err instanceof Error ? err.message : 'Unknown error';
               // Surface a useful hint for the common auth scope error
               const friendly = msg.includes('insufficientPermissions') || msg.includes('403')
-                ? 'Insufficient permissions to create events. Please sign out and sign back in to grant calendar write access.'
+                ? 'Insufficient permissions. Please sign out and sign back in to grant the required access.'
                 : `Error: ${msg}`;
               return { type: 'tool_result' as const, tool_use_id: tb.id, content: friendly, is_error: true };
             }
           })
         );
 
-        // Notify frontend which tools completed, including event creation
+        // Notify frontend of calendar mutations so it can refresh
         const createdEvent = toolResults.find((_, i) => toolBlocks[i].name === 'create_calendar_event' && !toolResults[i].is_error);
         if (createdEvent) send({ type: 'event_created' });
+        const deletedEvent = toolResults.find((_, i) => toolBlocks[i].name === 'delete_calendar_event' && !toolResults[i].is_error);
+        if (deletedEvent) send({ type: 'event_deleted' });
 
         send({ type: 'tool_end' });
         currentMessages.push({ role: 'user', content: toolResults });

@@ -1,9 +1,11 @@
+import { useState, useRef, useEffect } from 'react';
 import { CalendarEvent } from '../types';
 
 interface Props {
   events: CalendarEvent[];
   weekStart: Date;
   onWeekChange: (d: Date) => void;
+  onEventDelete: (id: string) => void;
 }
 
 const EVENT_COLORS = [
@@ -48,10 +50,67 @@ function parseEventTime(dt: string) {
   return { h: d.getHours(), m: d.getMinutes(), date: d };
 }
 
-export default function CalendarView({ events, weekStart, onWeekChange }: Props) {
+function formatTimeRange(e: CalendarEvent) {
+  const s = parseEventTime(e.start);
+  const en = parseEventTime(e.end);
+  const fmt = (h: number, m: number) => {
+    const ampm = h >= 12 ? 'pm' : 'am';
+    const hr = h % 12 || 12;
+    return m === 0 ? `${hr}${ampm}` : `${hr}:${m.toString().padStart(2, '0')}${ampm}`;
+  };
+  return `${fmt(s.h, s.m)} – ${fmt(en.h, en.m)}`;
+}
+
+interface PopupState {
+  event: CalendarEvent;
+  x: number;
+  y: number;
+}
+
+export default function CalendarView({ events, weekStart, onWeekChange, onEventDelete }: Props) {
   const days = getWeekDays(weekStart);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+
+  const [popup, setPopup] = useState<PopupState | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!popup) return;
+    function handleClick(e: MouseEvent) {
+      if (popupRef.current && !popupRef.current.contains(e.target as Node)) {
+        setPopup(null);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [popup]);
+
+  function openPopup(e: React.MouseEvent, event: CalendarEvent) {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = Math.min(rect.right + 8, window.innerWidth - 260);
+    const y = Math.min(rect.top, window.innerHeight - 200);
+    setPopup({ event, x, y });
+    setDeleting(false);
+  }
+
+  async function handleDelete() {
+    if (!popup) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/calendar/events/${popup.event.id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('Delete failed');
+      onEventDelete(popup.event.id);
+      setPopup(null);
+    } catch {
+      setDeleting(false);
+    }
+  }
 
   function goWeek(delta: number) {
     const d = new Date(weekStart);
@@ -92,17 +151,6 @@ export default function CalendarView({ events, weekStart, onWeekChange }: Props)
     return Math.max(mins, 20);
   }
 
-  function formatTimeRange(e: CalendarEvent) {
-    const s = parseEventTime(e.start);
-    const en = parseEventTime(e.end);
-    const fmt = (h: number, m: number) => {
-      const ampm = h >= 12 ? 'pm' : 'am';
-      const hr = h % 12 || 12;
-      return m === 0 ? `${hr}${ampm}` : `${hr}:${m.toString().padStart(2, '0')}${ampm}`;
-    };
-    return `${fmt(s.h, s.m)} – ${fmt(en.h, en.m)}`;
-  }
-
   function formatHour(h: number) {
     const ampm = h >= 12 ? 'pm' : 'am';
     return `${h % 12 || 12}${ampm}`;
@@ -127,7 +175,12 @@ export default function CalendarView({ events, weekStart, onWeekChange }: Props)
               {getEventsForDay(day, false).map(e => {
                 const c = getEventColor(e.title);
                 return (
-                  <div key={e.id} className="all-day-event" style={{ background: c.bg, color: c.text }} title={e.title}>
+                  <div
+                    key={e.id}
+                    className="all-day-event"
+                    style={{ background: c.bg, color: c.text, cursor: 'pointer' }}
+                    onClick={(ev) => openPopup(ev, e)}
+                  >
                     {e.title}
                   </div>
                 );
@@ -181,7 +234,7 @@ export default function CalendarView({ events, weekStart, onWeekChange }: Props)
                         color: c.text,
                         borderLeft: `3px solid ${c.border}`,
                       }}
-                      title={`${e.title}\n${formatTimeRange(e)}${e.location ? '\n📍 ' + e.location : ''}${e.attendees?.length ? '\n👥 ' + e.attendees.join(', ') : ''}`}
+                      onClick={(ev) => openPopup(ev, e)}
                     >
                       <div className="event-title">{e.title}</div>
                       {height >= 30 && <div className="event-time">{formatTimeRange(e)}</div>}
@@ -193,6 +246,32 @@ export default function CalendarView({ events, weekStart, onWeekChange }: Props)
           })}
         </div>
       </div>
+
+      {popup && (
+        <div
+          ref={popupRef}
+          className="event-popup"
+          style={{ top: popup.y, left: popup.x }}
+        >
+          <div className="event-popup-title">{popup.event.title}</div>
+          {!popup.event.isAllDay && (
+            <div className="event-popup-time">{formatTimeRange(popup.event)}</div>
+          )}
+          {popup.event.location && (
+            <div className="event-popup-meta">{popup.event.location}</div>
+          )}
+          {popup.event.attendees?.length > 0 && (
+            <div className="event-popup-meta">{popup.event.attendees.join(', ')}</div>
+          )}
+          <button
+            className="event-popup-delete"
+            onClick={handleDelete}
+            disabled={deleting}
+          >
+            {deleting ? 'Deleting…' : 'Delete event'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

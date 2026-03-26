@@ -1,5 +1,4 @@
-import dotenv from 'dotenv';
-dotenv.config(); // Must be first — routes read process.env at module load time
+import 'dotenv/config';
 
 import express from 'express';
 import session from 'express-session';

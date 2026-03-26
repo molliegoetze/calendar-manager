@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { fetchEvents, computeStats, getCurrentWeekBounds } from '../lib/calendarUtils';
 
 const router = Router();
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const anthropic = new Anthropic();
 
 /**
  * GET /api/chat/brief
